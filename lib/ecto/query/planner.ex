@@ -344,7 +344,12 @@ defmodule Ecto.Query.Planner do
        when kind in [:fragment, :values],
        do: {expr, source}
 
-  defp plan_source(_query, %{source: {{:fragment, _, _} = source, schema}, prefix: nil} = expr, _adapter, _cte_names)
+  defp plan_source(
+         _query,
+         %{source: {{:fragment, _, _} = source, schema}, prefix: nil} = expr,
+         _adapter,
+         _cte_names
+       )
        when is_atom(schema) do
     {expr, {source, schema, nil}}
   end
@@ -353,8 +358,14 @@ defmodule Ecto.Query.Planner do
        when kind in [:fragment, :values],
        do: error!(query, expr, "cannot set prefix: #{inspect(prefix)} option for #{kind} sources")
 
-  defp plan_source(query, %{source: {{:fragment, _, _}, _schema}, prefix: prefix} = expr, _adapter, _cte_names),
-       do: error!(query, expr, "cannot set prefix: #{inspect(prefix)} option for fragment sources")
+  defp plan_source(
+         query,
+         %{source: {{:fragment, _, _}, _schema}, prefix: prefix} = expr,
+         _adapter,
+         _cte_names
+       ),
+       do:
+         error!(query, expr, "cannot set prefix: #{inspect(prefix)} option for fragment sources")
 
   defp plan_subquery(subquery, query, prefix, adapter, source?, cte_names) do
     %{query: inner_query} = subquery
@@ -672,8 +683,13 @@ defmodule Ecto.Query.Planner do
 
   defp plan_joins(
          [
-           %JoinExpr{source: %Ecto.Query{} = join_query, qual: qual, on: on, prefix: prefix} =
-             join
+           %JoinExpr{
+             source: %Ecto.Query{} = join_query,
+             qual: qual,
+             on: on,
+             prefix: prefix,
+             hints: hints
+           } = join
            | t
          ],
          query,
@@ -702,6 +718,16 @@ defmodule Ecto.Query.Planner do
         from = rewrite_prefix(join_query.from, prefix)
         {from, source} = plan_source(join_query, from, adapter, cte_names)
         [join] = attach_on(query_to_joins(qual, from.source, join_query, counter), on)
+
+        # The join hints have precedence over the hints in the query being joined
+        join = %{join | hints: if(hints != [], do: hints, else: from.hints)}
+
+        # Store the planned prefix in the join, as it is part of the cache key
+        join =
+          case source do
+            {source, _schema, prefix} when is_binary(source) -> %{join | prefix: prefix}
+            _ -> join
+          end
 
         plan_joins(
           t,
@@ -1084,10 +1110,16 @@ defmodule Ecto.Query.Planner do
         %Ecto.SubQuery{params: subparams, cache: cache} = Enum.fetch!(expr.subqueries, i)
         {Enum.reverse(subparams, acc), cacheable? and cache != :nocache}
 
+      # JSON paths and constants are inlined in the query, so they are not sent
+      # to the adapter and they cannot be cached, as each value generates a
+      # different query.
+      {_value, :inline}, {acc, _cacheable?} ->
+        {acc, false}
+
       {v, type}, {acc, cacheable?} ->
         case cast_param(kind, query, expr, v, type, adapter) do
           {cast_v, {:in, dump_v}} -> {split_variadic_params(cast_v, dump_v, acc), false}
-          {cast_v, {:splice, dump_v}} -> {split_variadic_params(cast_v, dump_v, acc), cacheable?}
+          {cast_v, {:splice, dump_v}} -> {split_variadic_params(cast_v, dump_v, acc), false}
           cast_v_and_dump_v -> {[cast_v_and_dump_v | acc], cacheable?}
         end
     end)
@@ -1705,12 +1737,18 @@ defmodule Ecto.Query.Planner do
     {ix, ix_expr, ix_query} = get_ix!(left, kind, query)
 
     type = type!(kind, ix_query, expr, ix, field)
+    path = inline_json_path(path, expr)
     validate_json_path!(path, field, type)
 
     field_source = kind |> get_source!(ix_query, ix) |> field_source(field)
 
     json_field = {{:., dot_meta, [ix_expr, field_source]}, expr_meta, []}
     {{:json_extract_path, meta, [json_field, path]}, acc}
+  end
+
+  defp prewalk({:constant, _, [{:^, _, [ix]}]}, _kind, _query, expr, acc, _adapter) do
+    {value, :inline} = Enum.fetch!(expr.params, ix)
+    {value, acc}
   end
 
   defp prewalk({:selected_as, [], [name]}, _kind, query, _expr, acc, _adapter) do
@@ -1770,6 +1808,22 @@ defmodule Ecto.Query.Planner do
 
   defp prewalk(other, _kind, _query, _expr, acc, _adapter) do
     {other, acc}
+  end
+
+  defp inline_json_path({:^, _, [ix]}, expr) do
+    {path, :inline} = Enum.fetch!(expr.params, ix)
+    path
+  end
+
+  defp inline_json_path(path, expr) do
+    Enum.map(path, fn
+      {:^, _, [ix]} ->
+        {element, :inline} = Enum.fetch!(expr.params, ix)
+        element
+
+      element ->
+        element
+    end)
   end
 
   defp selected_as!(select_aliases, name) do
@@ -2275,7 +2329,7 @@ defmodule Ecto.Query.Planner do
         schema = if kind == :map, do: nil, else: schema
         {{:source, {source, schema}, prefix || query.prefix, types}, fields}
 
-      {{:ok, {kind, fields}}, {{:fragment, _, _} = source, schema, prefix}}  ->
+      {{:ok, {kind, fields}}, {{:fragment, _, _} = source, schema, prefix}} ->
         {types, fields} = select_dump_for_schema(schema, List.wrap(fields), ix, drop)
         schema = if kind == :map, do: nil, else: schema
         {{:source, {source, schema}, prefix, types}, fields}
@@ -2349,7 +2403,10 @@ defmodule Ecto.Query.Planner do
           nil
 
         {:struct, _} ->
-          error!(query, "it is not possible to return a struct subset of a subquery that does not return a schema struct")   
+          error!(
+            query,
+            "it is not possible to return a struct subset of a subquery that does not return a schema struct"
+          )
       end
 
     types =
@@ -2359,8 +2416,11 @@ defmodule Ecto.Query.Planner do
             {field, type}
 
           :error ->
-            error!(query, "field `#{field}` is not available in the subquery. " <>
-                         "Subquery only returns fields: #{inspect(available_fields)}")
+            error!(
+              query,
+              "field `#{field}` is not available in the subquery. " <>
+                "Subquery only returns fields: #{inspect(available_fields)}"
+            )
         end
       end)
 
@@ -2623,7 +2683,9 @@ defmodule Ecto.Query.Planner do
     input_string = Atom.to_string(input)
 
     schema.__schema__(:fields)
-    |> Enum.map(fn field -> {field, String.jaro_distance(input_string, Atom.to_string(field))} end)
+    |> Enum.map(fn field ->
+      {field, String.jaro_distance(input_string, Atom.to_string(field))}
+    end)
     |> Enum.filter(fn {_field, score} -> score >= 0.77 end)
     |> Enum.sort(&(elem(&1, 0) >= elem(&2, 0)))
     |> Enum.take(5)

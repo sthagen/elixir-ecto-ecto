@@ -113,7 +113,7 @@ defmodule Ecto.Query.Builder.Windows do
       |> Enum.split_with(&elem(&1, 2) == [])
 
     compile = Enum.map(compile, &build_compile_window(&1, env))
-    runtime = Enum.map(runtime, &build_runtime_window(&1, env))
+    runtime = Enum.map(runtime, &build_runtime_window/1)
     query = Builder.apply_query(query, __MODULE__, [compile], env)
 
     if runtime == [] do
@@ -123,7 +123,7 @@ defmodule Ecto.Query.Builder.Windows do
         Ecto.Query.Builder.Windows.runtime!(
           unquote(query),
           unquote(runtime),
-          unquote(env.file),
+          unquote(Builder.file(env)),
           unquote(env.line)
         )
       end
@@ -149,13 +149,13 @@ defmodule Ecto.Query.Builder.Windows do
          expr: unquote(compile_acc),
          params: unquote(params),
          subqueries: unquote(Enum.reverse(acc.subqueries)),
-         file: unquote(env.file),
+         file: unquote(Builder.file(env)),
          line: unquote(env.line)
        }
      end}
   end
 
-  defp build_runtime_window({name, compile_acc, runtime_acc, params, acc}, _env) do
+  defp build_runtime_window({name, compile_acc, runtime_acc, params, acc}) do
     {:{}, [], [name, Enum.reverse(compile_acc), runtime_acc, Enum.reverse(params), {:%{}, [], Enum.sort(Map.to_list(acc))}]}
   end
 

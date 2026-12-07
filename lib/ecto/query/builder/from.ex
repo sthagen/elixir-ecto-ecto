@@ -77,7 +77,7 @@ defmodule Ecto.Query.Builder.From do
   If possible, it does all calculations at compile time to avoid
   runtime work.
   """
-  @spec build(Macro.t(), Macro.Env.t(), atom, {:ok, Ecto.Schema.prefix | nil} | nil, hints) ::
+  @spec build(Macro.t(), Macro.Env.t(), atom | Macro.t(), {:ok, Ecto.Schema.prefix | nil} | nil, hints) ::
           {Macro.t(), Keyword.t(), non_neg_integer | nil}
   def build(query, env, as, prefix, hints) do
     hints = Enum.map(hints, &hint!(&1))
@@ -103,28 +103,28 @@ defmodule Ecto.Query.Builder.From do
         # dependencies between modules are added
         source = quote(do: unquote(schema).__schema__(:source))
         {:ok, prefix} = prefix || {:ok, quote(do: unquote(schema).__schema__(:prefix))}
-        {query(prefix, {source, schema}, [], as, hints, env.file, env.line), binds, 1}
+        {query(prefix, {source, schema}, [], as, hints, Builder.file(env), env.line), binds, 1}
 
       source when is_binary(source) ->
         {:ok, prefix} = prefix || {:ok, nil}
         # When a binary is used, there is no schema
-        {query(prefix, {source, nil}, [], as, hints, env.file, env.line), binds, 1}
+        {query(prefix, {source, nil}, [], as, hints, Builder.file(env), env.line), binds, 1}
 
       {source, schema} when is_binary(source) and is_atom(schema) ->
         {:ok, prefix} = prefix || {:ok, quote(do: unquote(schema).__schema__(:prefix))}
-        {query(prefix, {source, schema}, [], as, hints, env.file, env.line), binds, 1}
+        {query(prefix, {source, schema}, [], as, hints, Builder.file(env), env.line), binds, 1}
 
       {{:{}, _, [:fragment, _, _]} = fragment, params} ->
         {:ok, prefix} = prefix || {:ok, nil}
-        {query(prefix, fragment, params, as, hints, env.file, env.line), binds, 1}
+        {query(prefix, fragment, params, as, hints, Builder.file(env), env.line), binds, 1}
 
       {{{:{}, _, [:fragment, _, _]} = fragment, params}, schema} when is_atom(schema) ->
         {:ok, prefix} = prefix || {:ok, nil}
-        {query(prefix, {fragment, schema}, params, as, hints, env.file, env.line), binds, 1}
+        {query(prefix, {fragment, schema}, params, as, hints, Builder.file(env), env.line), binds, 1}
 
       {{:{}, _, [:values, _, _]} = values, prelude, params} ->
         {:ok, prefix} = prefix || {:ok, nil}
-        query = query(prefix, values, params, as, hints, env.file, env.line)
+        query = query(prefix, values, params, as, hints, Builder.file(env), env.line)
 
         quoted =
           quote do

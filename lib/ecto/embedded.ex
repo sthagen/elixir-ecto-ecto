@@ -141,6 +141,29 @@ defmodule Ecto.Embedded do
 
   ## End of parameterized API
 
+  @doc false
+  def prepare?(changeset, embeds) do
+    %{changes: changes, types: types} = changeset
+
+    Enum.any?(embeds, fn name ->
+      case changes do
+        %{^name => value} ->
+          {:embed, %{related: related}} = Map.fetch!(types, name)
+          value |> List.wrap() |> Enum.any?(&changeset_prepare?(&1, related))
+
+        %{} ->
+          false
+      end
+    end)
+  end
+
+  defp changeset_prepare?(%Changeset{prepare: [_ | _]}, _related), do: true
+
+  defp changeset_prepare?(%Changeset{data: %{__struct__: related}} = changeset, related),
+    do: prepare?(changeset, related.__schema__(:embeds))
+
+  defp changeset_prepare?(_changeset, _related), do: false
+
   # Callback invoked by repository to prepare embeds.
   #
   # It replaces the changesets for embeds inside changes
@@ -241,7 +264,16 @@ defmodule Ecto.Embedded do
   end
 
   defp apply_embeds(changes, struct) do
-    struct(struct, changes)
+    :maps.fold(
+      fn key, value, struct ->
+        case struct do
+          %{^key => _} -> %{struct | key => value}
+          %{} -> struct
+        end
+      end,
+      struct,
+      changes
+    )
   end
 
   defp normalize_action(:replace, _, %{on_replace: :delete}), do: :delete

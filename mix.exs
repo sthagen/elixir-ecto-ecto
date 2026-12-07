@@ -2,13 +2,13 @@ defmodule Ecto.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/elixir-ecto/ecto"
-  @version "3.15.0-dev"
+  @version "3.15.0"
 
   def project do
     [
       app: :ecto,
       version: @version,
-      elixir: "~> 1.14",
+      elixir: "~> 1.15",
       deps: deps(),
       consolidate_protocols: Mix.env() != :test,
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -85,7 +85,9 @@ defmodule Ecto.MixProject do
         # Mix.Ecto,
 
         Types: [
+          Ecto.Encrypted,
           Ecto.Enum,
+          Ecto.HMAC,
           Ecto.ParameterizedType,
           Ecto.Type,
           Ecto.UUID

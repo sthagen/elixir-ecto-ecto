@@ -43,7 +43,7 @@ defmodule Ecto.Query.Builder.Join do
 
   """
   @spec escape(Macro.t(), Keyword.t(), Macro.Env.t()) ::
-          {atom, Macro.t() | nil, Macro.t() | nil, list}
+          {atom, Macro.t() | nil, Macro.t() | nil, Macro.t() | nil, list}
   def escape({:in, _, [{var, _, context}, expr]}, vars, env)
       when is_atom(var) and is_atom(context) do
     {_, expr, assoc, prelude, params} = escape(expr, vars, env)
@@ -152,7 +152,7 @@ defmodule Ecto.Query.Builder.Join do
           Macro.t(),
           Macro.t(),
           Macro.t(),
-          atom,
+          atom | Macro.t(),
           nil | {:ok, Ecto.Schema.prefix()},
           nil | String.t() | [String.t()],
           Macro.Env.t()
@@ -233,7 +233,7 @@ defmodule Ecto.Query.Builder.Join do
     join = [
       as: as,
       assoc: join_assoc,
-      file: env.file,
+      file: Builder.file(env),
       line: env.line,
       params: join_params,
       prefix: prefix,
@@ -266,7 +266,7 @@ defmodule Ecto.Query.Builder.Join do
         unquote(var),
         unquote(as),
         unquote(count_bind),
-        unquote(env.file),
+        unquote(Builder.file(env)),
         unquote(env.line)
       )
     end
@@ -291,7 +291,7 @@ defmodule Ecto.Query.Builder.Join do
                 expr: unquote(on_expr),
                 params: unquote(on_params),
                 line: unquote(env.line),
-                file: unquote(env.file)
+                file: unquote(Builder.file(env))
               }
             }
           end

@@ -97,6 +97,40 @@ defmodule Ecto.Repo.EmbeddedTest do
     assert changeset.errors == [embed: {"is invalid", type: :map}]
   end
 
+  test "raises on changesets in embeds from struct on insert" do
+    message = ~r/expected :embed in Ecto.Repo.EmbeddedTest.MySchema to contain structs, got a changeset/
+
+    assert_raise ArgumentError, message, fn ->
+      TestRepo.insert!(%MySchema{embed: Ecto.Changeset.change(%MyEmbed{x: "xyz"})})
+    end
+
+    message = ~r/expected :embeds in Ecto.Repo.EmbeddedTest.MySchema to contain structs, got a changeset/
+
+    assert_raise ArgumentError, message, fn ->
+      TestRepo.insert!(%MySchema{embeds: [Ecto.Changeset.change(%MyEmbed{x: "xyz"})]})
+    end
+
+    message = ~r/expected :sub_embed in Ecto.Repo.EmbeddedTest.MyEmbed to contain structs, got a changeset/
+    sub_embed = Ecto.Changeset.change(%SubEmbed{y: "xyz"})
+
+    assert_raise ArgumentError, message, fn ->
+      TestRepo.insert!(%MySchema{embed: %MyEmbed{x: "xyz", sub_embed: sub_embed}})
+    end
+
+    assert_raise ArgumentError, message, fn ->
+      %MySchema{}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embed, %MyEmbed{x: "xyz", sub_embed: sub_embed})
+      |> TestRepo.insert!()
+    end
+
+    message = ~r/expected :embed in Ecto.Repo.EmbeddedTest.MySchema to contain structs, got a changeset/
+
+    assert_raise ArgumentError, message, fn ->
+      TestRepo.insert!(%MySchema{embed: %{x: "xyz", sub_embed: sub_embed}})
+    end
+  end
+
   test "returns untouched changeset on constraint mismatch on insert" do
     changeset =
       put_in(%MySchema{}.__meta__.context, {:invalid, [unique: "my_schema_foo_index"]})
@@ -185,6 +219,94 @@ defmodule Ecto.Repo.EmbeddedTest do
 
     assert_raise ArgumentError, ~r/cannot autogenerate `:id` primary keys/, fn ->
       TestRepo.insert!(schema)
+    end
+  end
+
+  ## transactions
+
+  defp embed_changeset_with_prepare(embed) do
+    embed
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.prepare_changes(fn changeset ->
+      send(self(), {:prepared_in_transaction?, changeset.repo.in_transaction?()})
+      changeset
+    end)
+  end
+
+  test "does not run transaction for embeds without prepare callbacks" do
+    TestRepo.insert!(%MySchema{embed: %MyEmbed{x: "xyz"}, embeds: [%MyEmbed{x: "xyz"}]})
+    refute_received {:transaction, _, _}
+
+    embed =
+      %MyEmbed{x: "xyz"}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:sub_embed, %SubEmbed{y: "xyz"})
+
+    changeset =
+      %MySchema{id: 1, embed: %MyEmbed{x: "xyz", id: @uuid}}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embed, embed)
+      |> Ecto.Changeset.put_embed(:embeds, [%MyEmbed{x: "abc"}])
+
+    TestRepo.update!(changeset)
+    refute_received {:transaction, _, _}
+  end
+
+  test "runs embed prepare callbacks in transaction" do
+    changeset =
+      %MySchema{}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embed, embed_changeset_with_prepare(%MyEmbed{x: "xyz"}))
+
+    TestRepo.insert!(changeset)
+    assert_received {:transaction, _, _}
+    assert_received {:prepared_in_transaction?, true}
+
+    changeset =
+      %MySchema{id: 1}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embed, embed_changeset_with_prepare(%MyEmbed{x: "xyz"}))
+
+    TestRepo.update!(changeset)
+    assert_received {:transaction, _, _}
+    assert_received {:prepared_in_transaction?, true}
+
+    changeset =
+      %MySchema{}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embeds, [
+        %MyEmbed{x: "abc"},
+        embed_changeset_with_prepare(%MyEmbed{x: "xyz"})
+      ])
+
+    TestRepo.insert!(changeset)
+    assert_received {:transaction, _, _}
+    assert_received {:prepared_in_transaction?, true}
+  end
+
+  test "runs nested embed prepare callbacks in transaction" do
+    embed =
+      %MyEmbed{x: "xyz"}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:sub_embed, embed_changeset_with_prepare(%SubEmbed{y: "xyz"}))
+
+    changeset =
+      %MySchema{}
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(:embed, embed)
+
+    TestRepo.insert!(changeset)
+    assert_received {:transaction, _, _}
+    assert_received {:prepared_in_transaction?, true}
+  end
+
+  test "raises on embed changesets for another struct" do
+    changeset = Ecto.Changeset.change(%MySchema{})
+    embed = %Ecto.Changeset{data: %URI{}, valid?: true}
+    changeset = %{changeset | changes: %{embed: embed}}
+
+    assert_raise ArgumentError, ~r/expected changeset for embedded schema/, fn ->
+      TestRepo.insert!(changeset)
     end
   end
 

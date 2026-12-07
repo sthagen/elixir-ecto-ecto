@@ -34,6 +34,20 @@ defmodule Ecto.QueryTest do
   end
 
   describe "query building" do
+    test "stores the file relative to the current directory" do
+      file = Path.relative_to_cwd(__ENV__.file)
+      assert Path.type(file) == :relative
+
+      query = from p in "posts", where: p.id == 1, select: p.id, order_by: p.id
+      assert query.from.file == file
+      assert hd(query.wheres).file == file
+      assert query.select.file == file
+      assert hd(query.order_bys).file == file
+
+      query = select("posts", [p], p.id)
+      assert query.select.file == file
+    end
+
     test "allows macros" do
       test_data = "test"
       query = from(p in "posts") |> where([q], Macros.macro_equal(q.title, ^test_data))
@@ -75,6 +89,18 @@ defmodule Ecto.QueryTest do
                    ~r"comparing `p.id` with `nil` is forbidden as it is unsafe",
                    fn ->
                      from p in "posts", where: p.id == ^id
+                   end
+
+      assert_raise ArgumentError,
+                   ~r"comparing `p.id` with `nil` is forbidden as it is unsafe",
+                   fn ->
+                     from p in "posts", where: p.id == type(^id, :integer)
+                   end
+
+      assert_raise ArgumentError,
+                   ~r"comparing `p.id` with `nil` is forbidden as it is unsafe",
+                   fn ->
+                     from p in "posts", where: type(^id, :integer) > p.id
                    end
     end
 
@@ -1105,8 +1131,10 @@ defmodule Ecto.QueryTest do
 
       assert {:fragment, _, select_parts} = query.select.expr
       assert {:fragment, _, limit_parts} = query.limit.expr
-      assert [raw: "", expr: "hi", raw: ""] = select_parts
-      assert [raw: "", expr: 1, raw: ""] = limit_parts
+      assert [raw: "", expr: {:constant, [], [{:^, [], [0]}]}, raw: ""] = select_parts
+      assert [raw: "", expr: {:constant, [], [{:^, [], [0]}]}, raw: ""] = limit_parts
+      assert [{"hi", :inline}] = query.select.params
+      assert [{1, :inline}] = query.limit.params
 
       msg = "constant(^value) expects `value` to be a string or a number, got `%{}`"
 
@@ -1177,11 +1205,13 @@ defmodule Ecto.QueryTest do
                raw: ",",
                expr: 2,
                raw: ",",
-               expr: 3,
+               expr: {:constant, [], [{:^, [], [1]}]},
                raw: ",",
-               expr: {:^, _, [1]},
+               expr: {:^, _, [2]},
                raw: ")"
              ] = parts
+
+      assert [{1, :any}, {3, :inline}, {5, :any}] = hd(query.wheres).params
     end
 
     test "supports compile-time list splicing with nested splicing" do

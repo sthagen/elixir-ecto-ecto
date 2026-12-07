@@ -632,6 +632,43 @@ defmodule Ecto.TypeTest do
     end
   end
 
+  if Code.ensure_loaded?(Duration) do
+    describe "duration" do
+      test "cast from Duration" do
+        duration = Duration.new!(hour: 1, minute: 30)
+        assert Ecto.Type.cast(:duration, duration) == {:ok, duration}
+      end
+
+      test "cast from ISO 8601 string" do
+        assert Ecto.Type.cast(:duration, "PT1H30M") ==
+                 {:ok, Duration.new!(hour: 1, minute: 30)}
+
+        assert Ecto.Type.cast(:duration, "P1Y2M3W4DT5H6M7.008S") ==
+                 {:ok,
+                  Duration.new!(
+                    year: 1,
+                    month: 2,
+                    week: 3,
+                    day: 4,
+                    hour: 5,
+                    minute: 6,
+                    second: 7,
+                    microsecond: {8000, 3}
+                  )}
+      end
+
+      test "cast from invalid string" do
+        assert Ecto.Type.cast(:duration, "1 hour") == :error
+        assert Ecto.Type.cast(:duration, "") == :error
+      end
+
+      test "cast from other value" do
+        assert Ecto.Type.cast(:duration, 3600) == :error
+        assert Ecto.Type.cast(:duration, %{"hour" => 1}) == :error
+      end
+    end
+  end
+
   @datetime ~N[2015-01-23 23:50:07]
   @datetime_zero ~N[2015-01-23 23:50:00]
   @datetime_zero_usec ~N[2015-01-23 23:50:00.000000]
@@ -657,6 +694,9 @@ defmodule Ecto.TypeTest do
       assert Ecto.Type.cast(:naive_datetime, "2015-01-23P23:50:07") == :error
       assert Ecto.Type.cast(:naive_datetime, "2015-01-23 23:50.123") == :error
       assert Ecto.Type.cast(:naive_datetime, "2015-01-23 23:50Z") == :error
+      assert Ecto.Type.cast(:naive_datetime, "abcd-01-23 23:50") == :error
+      assert Ecto.Type.cast(:naive_datetime, "2015-01-23 ab:50") == :error
+      assert Ecto.Type.cast(:naive_datetime, "2015-01-23T23:5x") == :error
 
       assert Ecto.Type.cast(:naive_datetime, %{
                "year" => "2015",
@@ -809,6 +849,8 @@ defmodule Ecto.TypeTest do
       assert Ecto.Type.cast(:naive_datetime, "-2015-01-23 23:50") == {:ok, datetime_zero}
       assert Ecto.Type.cast(:naive_datetime, "-2015-01-23 23:50:07") == {:ok, datetime}
       assert Ecto.Type.cast(:naive_datetime, "-2015-01-23 23:50:07bad") == :error
+      assert Ecto.Type.cast(:naive_datetime, "--2015-01-23 23:50") == :error
+      assert Ecto.Type.cast(:naive_datetime, "--2015-01-23 23:50:07") == :error
     end
 
     test "dump" do
@@ -1013,6 +1055,9 @@ defmodule Ecto.TypeTest do
       assert Ecto.Type.cast(:utc_datetime, "2015-01-23P23:50:07") == :error
       assert Ecto.Type.cast(:utc_datetime, "2015-01-23 23:50.123") == :error
       assert Ecto.Type.cast(:utc_datetime, "2015-01-23 23:50Z") == :error
+      assert Ecto.Type.cast(:utc_datetime, "abcd-01-23 23:50") == :error
+      assert Ecto.Type.cast(:utc_datetime, "2015-01-23 ab:50") == :error
+      assert Ecto.Type.cast(:utc_datetime, "2015-01-23T23:5x") == :error
 
       assert Ecto.Type.cast(:utc_datetime, %{
                "year" => "2015",
@@ -1126,6 +1171,19 @@ defmodule Ecto.TypeTest do
                {:ok, ~U[-2015-01-23 23:50:07Z]}
 
       assert Ecto.Type.cast(:utc_datetime, "-2015-01-23 23:50:07bad") == :error
+      assert Ecto.Type.cast(:utc_datetime, "--2015-01-23 23:50") == :error
+      assert Ecto.Type.cast(:utc_datetime, "--2015-01-23 23:50:07") == :error
+    end
+
+    test "cast negative datetime with offset" do
+      assert Ecto.Type.cast(:utc_datetime, "-2015-01-23T23:50:07+01:00") ==
+               {:ok, ~U[-2015-01-23 22:50:07Z]}
+
+      assert Ecto.Type.cast(:utc_datetime, "-2015-12-31T23:50:07-01:00") ==
+               {:ok, ~U[-2014-01-01 00:50:07Z]}
+
+      assert Ecto.Type.cast(:utc_datetime, "-0001-01-01T00:50:07+01:00") ==
+               {:ok, ~U[-0002-12-31 23:50:07Z]}
     end
 
     test "dump" do
